@@ -147,5 +147,13 @@
     return Object.values(cards);
   }
 
-  G.Game = { load, analyse, V, pop, cmp };
+  // Raw round game: matrix, both equilibrium strategies, value for F.
+  function raw(sF, sS, f, s) {
+    const M = matrix(sF, sS, f, s);
+    const r = solve(M.A, M.ra.length, M.ca.length, true);
+    const nz = a => { const t = a.reduce((u, v) => u + v, 0); return Array.from(a, v => v / t); };
+    return { ra: M.ra, ca: M.ca, A: M.A, x: nz(r.x), y: nz(r.y), v: r.v };
+  }
+
+  G.Game = { load, analyse, raw, V, pop, cmp };
 })(typeof window !== 'undefined' ? window : globalThis);
