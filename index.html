@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>紅黑牌對決</title>
+<meta name="claude:search" content="A single-player card duel against a computer opponent that plays the game-theory optimal strategy. Each side holds cards 1 to 10; a bigger card wins only if it beats the smaller by 3 or more, and before each reveal a player may guess the other's card. Looks like a card table with red and black playing cards, a scoreboard and a round log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quick, tense card duel; clear about whose turn and what just happened
+   IDEA: a card table seen from your seat, the opponent's hand across, the two face-down cards in the middle
+   PICTURE: the table itself: card backs, the two slots that flip, your fan of red cards
+   COLOUR and TYPE: white ground, card red for you, ink black for the AI, a deep red table band; Archivo numbers, Noto Sans TC text
+   LAYOUT: one column: score, AI hand, table, your hand, actions, log */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111114);--ink:light-dark(#141414,#f1f0ee);--mute:light-dark(#6b6b70,#a3a3aa);--line:light-dark(#e6e4e0,#2c2c31);--red:light-dark(#c8202c,#ff5c66);--blk:light-dark(#141414,#e9e8e6);--soft:light-dark(#f5f3f0,#1c1c20);--card:light-dark(#fff,#1f1f24);--table:light-dark(#8f1720,#5a0f15)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(16px,3vw,32px) max(4vw,14px) 48px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.num{font-family:"Archivo",sans-serif;font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin:0}
+.rec{font-size:13.5px;color:var(--mute)}
+.score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;border:2px solid var(--ink);border-radius:12px;padding:8px 14px}
+.score .side{display:flex;flex-direction:column;font-size:14px}
+.score .side.ai{text-align:right}
+.score .pts{font:800 40px/1 "Archivo",sans-serif}
+.score .you .pts{color:var(--red)}
+.score .mid{font-size:12.5px;color:var(--mute);text-align:center;line-height:1.35}
+.dots{display:flex;gap:4px;margin-top:4px}.ai .dots{justify-content:flex-end}
+.dots i{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;opacity:.5}
+.dots i.on{background:currentColor;opacity:1}
+.you .dots{color:var(--red)}.ai .dots{color:var(--blk)}
+</style>
+<div class="top"><h1>紅黑牌對決</h1><div class="rec" id="rec"></div></div>
+<div class="score">
+  <div class="side you"><span>你（紅）</span><span class="pts num" id="pMe">0</span><div class="dots" id="dMe"></div></div>
+  <div class="mid" id="firstTag">先拿 4 勝</div>
+  <div class="side ai"><span>AI（黑）</span><span class="pts num" id="pAi">0</span><div class="dots" id="dAi"></div></div>
+</div>
+
+<style>
+.aiHand{margin-top:16px}
+.lab{font-size:13.5px;color:var(--mute);margin-bottom:6px;display:flex;justify-content:space-between}
+.mini{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
+.mini span{border-radius:6px;border:1.5px solid var(--line);text-align:center;font:800 15px/30px "Archivo",sans-serif;color:var(--blk)}
+.mini span.gone{opacity:.2;text-decoration:line-through}
+.table{margin-top:14px;background:var(--table);border-radius:18px;padding:18px 14px 16px;color:#fff;position:relative;box-shadow:inset 0 -6px 0 rgba(0,0,0,.18)}
+.slots{display:flex;justify-content:center;gap:clamp(18px,8vw,56px)}
+.slot{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;opacity:.9}
+.pc{width:clamp(74px,20vw,96px);aspect-ratio:5/7;perspective:600px}
+.pc .in{position:relative;width:100%;height:100%;transition:transform .5s;transform-style:preserve-3d}
+.pc.up .in{transform:rotateY(180deg)}
+.pc .f,.pc .b{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;display:grid;place-items:center}
+.pc .b{background:repeating-linear-gradient(45deg,#1b1b1f 0 6px,#2a2a30 6px 12px);border:3px solid #fff}
+.pc .f{background:#fff;transform:rotateY(180deg);font:800 clamp(34px,9vw,46px)/1 "Archivo",sans-serif;border:1px solid #ddd}
+.pc.empty .b{background:transparent;border:2px dashed rgba(255,255,255,.45)}.pc.empty .f{display:none}
+.pc.r .f{color:#c8202c}.pc.k .f{color:#141414}
+.msg{margin-top:14px;text-align:center;font-size:16.5px;font-weight:700;min-height:2.9em;text-wrap:balance}
+.msg small{display:block;font-weight:400;font-size:13.5px;opacity:.85}
+</style>
+<div class="aiHand"><div class="lab"><span>AI 還沒出的牌（公開資訊）</span><span id="aiN"></span></div><div class="mini" id="aiCards"></div></div>
+<div class="table">
+  <div class="slots">
+    <div class="slot"><div class="pc r empty" id="slotMe"><div class="in"><div class="b"></div><div class="f"></div></div></div>你</div>
+    <div class="slot"><div class="pc k empty" id="slotAi"><div class="in"><div class="b"></div><div class="f"></div></div></div>AI</div>
+  </div>
+  <div class="msg" id="msg" aria-live="polite">載入中…</div>
+</div>
+
+<style>
+.hand{margin-top:16px}
+.cards{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.cd{aspect-ratio:5/7;min-height:46px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--red);font:800 clamp(16px,4vw,24px)/1 "Archivo",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;box-shadow:0 2px 0 var(--line);transition:transform .15s}
+.cd[aria-pressed=true]{transform:translateY(-8px);border-color:var(--red);box-shadow:0 6px 0 var(--red)}
+.cd:disabled{cursor:default}
+.cd.gone{opacity:.18;box-shadow:none}
+.cd em{font:700 10.5px/1 "Archivo",sans-serif;font-style:normal;color:var(--mute)}
+.acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:16px;min-height:48px}
+.btn{border:0;border-radius:999px;padding:11px 22px;min-height:46px;font-weight:700;background:var(--ink);color:var(--bg)}
+.btn.red{background:var(--red);color:#fff}
+.btn.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.pick{width:100%;text-align:center;font-size:14px;color:var(--mute)}
+.gpick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;width:100%;max-width:360px}
+.gpick button{min-height:46px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);font:800 20px/1 "Archivo",sans-serif;color:var(--blk)}
+.opts{display:flex;justify-content:center;margin-top:12px;font-size:14px;color:var(--mute)}
+.opts label{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+.opts input{width:20px;height:20px;accent-color:var(--red)}
+</style>
+<div class="hand"><div class="lab"><span>你的手牌</span><span id="meN"></span></div><div class="cards" id="myCards"></div></div>
+<div class="acts" id="acts"></div>
+<div class="opts"><label><input type="checkbox" id="hint">顯示最佳出牌機率（提示）</label></div>
+
+<style>
+.log{margin-top:22px;border-top:2px solid var(--ink);padding-top:10px}
+.log h2{font-size:16px;margin:0 0 6px}
+.log ol{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:2.4em 3.6em minmax(0,1fr) auto;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14.5px;align-items:center}
+.log .n{color:var(--mute)}
+.log .cc{font:800 15px/1 "Archivo",sans-serif;white-space:nowrap}
+.log .cc b{color:var(--red)}
+.log .w{font-weight:700;white-space:nowrap}
+.log .w.me{color:var(--red)}
+.log li.empty{display:block;color:var(--mute);font-size:14px}
+.rules{margin-top:22px;font-size:13.5px;color:var(--mute)}
+.rules summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--ink)}
+</style>
+<section class="log"><h2>對局紀錄</h2><ol id="log"></ol></section>
+<details class="rules"><summary>規則</summary>
+<p>雙方各有 1–10。每輪各蓋一張牌：點數差 3 以上大的贏，差 1–2 小的贏，同點平手不計分。先拿 4 勝的人贏。</p>
+<p>開牌前可以猜對方的牌。猜拳贏的人第一輪是後手，之後由上一輪贏家先決定要不要猜。先決定的人猜了，就由猜牌定勝負；他不猜，後手才能猜。猜對算贏兩輪，猜錯對方贏一輪。不管猜不猜，兩張牌都會用掉。</p>
+<p>AI 用的是完整求解出來的均衡策略，會隨機混合出牌，所以每局都不一樣。</p>
+</details>
+</div>
+
+<script src="core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const ALL = 1023, bit = c => 1 << (c - 1), has = (m, c) => (m >> (c - 1)) & 1;
+let g = null, ready = false, plan = null, hint = null, sel = 0, busy = false;
+let rec = { w: 0, l: 0, d: 0 };
+try { rec = Object.assign(rec, JSON.parse(localStorage.getItem('rbduel-rec') || '{}')); } catch (e) {}
+try { $('hint').checked = localStorage.getItem('rbduel-hint') === '1'; } catch (e) {}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const pct = v => Math.round(v * 100) + '%';
+
+function newGame() {
+  g = { me: ALL, ai: ALL, sMe: 0, sAi: 0, first: null, round: 0, log: [], phase: 'rps', myCard: 0, aiCard: 0 };
+  setSlot('slotMe', 0); setSlot('slotAi', 0);
+  say('先猜拳決定順序。<small>猜拳贏的人第一輪是後手，可以看對方先決定猜不猜。</small>');
+  render();
+}
+
+function setSlot(id, card, up) {
+  const el = $(id);
+  el.classList.toggle('empty', !card); el.classList.toggle('up', !!up);
+  el.querySelector('.f').textContent = card || '';
+}
+function say(html) { $('msg').innerHTML = html; }
+
+function render() {
+  $('pMe').textContent = g.sMe; $('pAi').textContent = g.sAi;
+  const dots = s => Array.from({ length: 4 }, (_, i) => `<i class="${i < s ? 'on' : ''}"></i>`).join('');
+  $('dMe').innerHTML = dots(g.sMe); $('dAi').innerHTML = dots(g.sAi);
+  $('firstTag').innerHTML = g.first ? `第 ${g.round + 1} 輪<br>${g.first === 'me' ? '你' : 'AI'}先決定猜不猜` : '先拿 4 勝';
+  $('aiCards').innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="${has(g.ai, i + 1) ? '' : 'gone'}">${i + 1}</span>`).join('');
+  $('aiN').textContent = `剩 ${Game.pop(g.ai)} 張`; $('meN').textContent = `剩 ${Game.pop(g.me)} 張`;
+  const canPick = g.phase === 'pick';
+  const hp = {};
+  if (hint && $('hint').checked && canPick) for (const e of hint) hp[e.card] = e;
+  $('myCards').innerHTML = Array.from({ length: 10 }, (_, i) => {
+    const c = i + 1, live = has(g.me, c), h = hp[c];
+    const tag = h ? `<em>${h.p < 0.005 ? '·' : pct(h.p)}</em>` : '';
+    return `<button class="cd${live ? '' : ' gone'}" data-c="${c}" aria-pressed="${sel === c}" ${live && canPick ? '' : 'disabled'} aria-label="出 ${c}">${c}${tag}</button>`;
+  }).join('');
+  $('rec').textContent = `戰績 ${rec.w} 勝 ${rec.l} 敗` + (rec.d ? ` ${rec.d} 和` : '');
+  $('log').innerHTML = g.log.length ? g.log.map((r, i) =>
+    `<li><span class="n">#${i + 1}</span><span class="cc"><b>${r.me}</b> : ${r.ai}</span><span>${r.how}</span><span class="w ${r.win === 'me' ? 'me' : ''}">${r.res}</span></li>`).join('')
+    : '<li class="empty">還沒開始。</li>';
+  acts();
+}
+
+function acts() {
+  const A = $('acts');
+  if (busy) { A.innerHTML = ''; return; }
+  if (g.phase === 'rps') {
+    A.innerHTML = ['剪刀', '石頭', '布'].map((t, i) => `<button class="btn ghost" data-rps="${i}">${t}</button>`).join('');
+  } else if (g.phase === 'pick') {
+    A.innerHTML = sel ? `<button class="btn red" id="place">蓋下 ${sel}</button>` : '<div class="pick">點一張牌，然後蓋下。</div>';
+  } else if (g.phase === 'myGuess') {
+    A.innerHTML = `<button class="btn ghost" id="noGuess">不猜，直接開牌</button><button class="btn red" id="doGuess">我要猜</button>`;
+  } else if (g.phase === 'guessPick') {
+    A.innerHTML = '<div class="pick">猜 AI 蓋的是哪張</div><div class="gpick">' +
+      Array.from({ length: 10 }, (_, i) => i + 1).filter(c => has(g.ai, c)).map(c => `<button data-g="${c}">${c}</button>`).join('') +
+      '</div><button class="btn ghost" id="backGuess">算了，不猜</button>';
+  } else if (g.phase === 'next') {
+    A.innerHTML = `<button class="btn" id="next">下一輪</button>`;
+  } else if (g.phase === 'over') {
+    A.innerHTML = `<button class="btn red" id="again">再來一局</button>`;
+  }
+}
+
+async function startRound() {
+  sel = 0; plan = null; hint = null;
+  setSlot('slotMe', 0); setSlot('slotAi', 0);
+  g.phase = 'pick';
+  say(`第 ${g.round + 1} 輪：選一張牌蓋下。<small>${g.first === 'me' ? '你先決定要不要猜。' : 'AI 先決定要不要猜。'}</small>`);
+  busy = true; render();
+  await wait(30);
+  const r = Game.analyse(g.me, g.ai, g.sMe, g.sAi, g.first === 'me');
+  hint = r.mine;
+  plan = sample(r.theirs);
+  busy = false; render();
+}
+
+function sample(list) {
+  let x = Math.random(), e = null;
+  for (const it of list) { if (x < it.p) { e = it; break; } x -= it.p; }
+  e = e || list[list.length - 1];
+  let guess = 0;
+  if (e.guess > 0 && Math.random() < e.guess / e.p) {
+    let t = Math.random() * e.guess;
+    for (const [v, p] of Object.entries(e.targets)) { if (t < p) { guess = +v; break; } t -= p; }
+    guess = guess || +Object.keys(e.targets)[0];
+  }
+  return { card: e.card, guess };
+}
+
+async function place() {
+  g.myCard = sel; g.aiCard = plan.card; sel = 0;
+  setSlot('slotMe', g.myCard); setSlot('slotAi', g.aiCard);
+  if (g.first === 'ai') {
+    busy = true; g.phase = 'wait'; render();
+    say('AI 正在決定要不要猜…'); await wait(900); busy = false;
+    if (plan.guess) return resolve({ who: 'ai', val: plan.guess });
+    say('AI 不猜。<small>換你決定要不要猜。</small>');
+  } else say('牌蓋好了。<small>你先決定要不要猜。</small>');
+  g.phase = 'myGuess'; render();
+}
+
+async function myGuess(val) {
+  if (val) return resolve({ who: 'me', val });
+  if (g.first === 'me') {
+    busy = true; g.phase = 'wait'; render();
+    say('你不猜。AI 正在決定…'); await wait(900); busy = false;
+    if (plan.guess) return resolve({ who: 'ai', val: plan.guess });
+  }
+  resolve(null);
+}
+
+async function resolve(guess) {
+  busy = true; g.phase = 'wait'; render();
+  const m = g.myCard, a = g.aiCard;
+  let win = null, dMe = 0, dAi = 0, how, head;
+  if (guess) {
+    const right = guess.who === 'me' ? guess.val === a : guess.val === m;
+    const who = guess.who === 'me' ? '你' : 'AI';
+    how = `${who}猜 ${guess.val}，${right ? '猜中' : '沒中'}`;
+    if (guess.who === 'me') { if (right) { dMe = 2; win = 'me'; } else { dAi = 1; win = 'ai'; } }
+    else { if (right) { dAi = 2; win = 'ai'; } else { dMe = 1; win = 'me'; } }
+    head = `${who}猜 ${guess.val}…`;
+  } else {
+    const r = Game.cmp(m, a);
+    win = r > 0 ? 'me' : r < 0 ? 'ai' : null;
+    if (win === 'me') dMe = 1; if (win === 'ai') dAi = 1;
+    const diff = Math.abs(m - a);
+    how = r === 0 ? '同點' : diff >= 3 ? `差 ${diff}，大的贏` : `差 ${diff}，小的贏`;
+    head = '開牌！';
+  }
+  say(head);
+  await wait(350);
+  $('slotMe').classList.add('up'); $('slotAi').classList.add('up');
+  await wait(650);
+  g.sMe += dMe; g.sAi += dAi;
+  g.me &= ~bit(m); g.ai &= ~bit(a);
+  const res = win === 'me' ? (dMe === 2 ? '你 +2' : '你 +1') : win === 'ai' ? (dAi === 2 ? 'AI +2' : 'AI +1') : '平手';
+  g.log.push({ me: m, ai: a, how, res, win });
+  if (win) g.first = win;
+  g.round++;
+  busy = false;
+  const over = g.sMe >= 4 || g.sAi >= 4 || g.me === 0;
+  if (over) {
+    const r = g.sMe >= 4 ? 'w' : g.sAi >= 4 ? 'l' : 'd';
+    rec[r]++; try { localStorage.setItem('rbduel-rec', JSON.stringify(rec)); } catch (e) {}
+    say(r === 'w' ? `你贏了！${g.sMe} : ${g.sAi}<small>${how}。</small>` : r === 'l' ? `AI 贏了。${g.sMe} : ${g.sAi}<small>${how}。</small>` : '十張打完沒人到 4 勝，平手。');
+    g.phase = 'over';
+  } else {
+    say(`${res}<small>${how}。</small>`);
+    g.phase = 'next';
+  }
+  render();
+}
+
+async function rps(i) {
+  const ai = Math.floor(Math.random() * 3), names = ['剪刀', '石頭', '布'];
+  if (ai === i) { say(`AI 也出${names[ai]}，平手，再猜一次。`); return; }
+  const meWin = (i - ai + 3) % 3 === 1;
+  g.first = meWin ? 'ai' : 'me';
+  say(`你出${names[i]}，AI 出${names[ai]}：${meWin ? '你贏，第一輪你是後手。' : 'AI 贏，第一輪你先決定。'}`);
+  busy = true; render(); await wait(1100); busy = false;
+  startRound();
+}
+
+document.addEventListener('click', e => {
+  if (!ready || busy) return;
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.rps) return rps(+t.dataset.rps);
+  if (t.classList.contains('cd')) { sel = +t.dataset.c; return render(); }
+  if (t.dataset.g) return myGuess(+t.dataset.g);
+  switch (t.id) {
+    case 'place': return place();
+    case 'noGuess': return myGuess(0);
+    case 'doGuess': g.phase = 'guessPick'; return render();
+    case 'backGuess': return myGuess(0);
+    case 'next': return startRound();
+    case 'again': return newGame();
+  }
+});
+$('hint').onchange = () => { try { localStorage.setItem('rbduel-hint', $('hint').checked ? '1' : '0'); } catch (e) {} if (g) render(); };
+
+(async () => {
+  try {
+    const res = await fetch('values.json');
+    const reader = res.body.getReader(); const parts = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      parts.push(value); got += value.length;
+      say(`載入 AI 策略中… ${(got / 1048576).toFixed(1)} / 2.7 MB`);
+    }
+    const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+    Game.load(JSON.parse(new TextDecoder().decode(buf))[0]);
+    ready = true; newGame();
+  } catch (err) { say('AI 策略載入失敗，請重新整理。'); }
+})();
+}
+</script>
+</body>
+</html>

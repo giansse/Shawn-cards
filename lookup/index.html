@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>紅黑牌最佳策略查表</title>
+<meta name="claude:search" content="A lookup tool for a two-player red and black 1–10 card duel. Tap the cards each side still holds, set the score and who decides first, and it shows the win probability and the game-theory optimal mix of cards to play and when to guess the opponent's card. Looks like a card table cheat sheet with red and black playing-card chips and probability bars.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a sharp card-table cheat sheet, precise and quick to read mid-game
+   IDEA: the dealer's reference card propped beside the table
+   PICTURE: the hands themselves as playing-card chips, then the answer in big numbers and bars
+   COLOUR and TYPE: white ground, card red, ink black; Archivo numbers, Noto Sans TC text
+   LAYOUT: one calm column; position inputs, then verdict, then the mix table */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121214);--ink:light-dark(#141414,#f1f0ee);--mute:light-dark(#6b6b70,#a3a3aa);--line:light-dark(#e6e4e0,#2c2c31);--red:light-dark(#c8202c,#ff5c66);--blk:light-dark(#141414,#e9e8e6);--soft:light-dark(#f5f3f0,#1c1c20);--card:light-dark(#fff,#1f1f24)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:760px;margin:0 auto;padding:clamp(20px,4vw,44px) max(4vw,16px) 60px}
+h1{font:800 clamp(28px,6vw,40px)/1.08 "Archivo","Noto Sans TC",sans-serif;margin:0 0 6px;text-wrap:balance}
+h2{font:700 17px/1.3 "Noto Sans TC",sans-serif;margin:0 0 10px}
+.num{font-family:"Archivo",sans-serif;font-variant-numeric:tabular-nums}
+.sub{color:var(--mute);margin:0 0 22px;font-size:15px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>紅黑牌最佳策略查表</h1>
+<p class="sub">點掉已經出過的牌，設好比分和這輪誰先決定猜不猜，就會算出這一輪的均衡打法。</p>
+
+<style>
+.hand{margin-bottom:18px}
+.hand .lab{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;margin-bottom:8px}
+.hand .lab span{color:var(--mute);font-size:13px}
+.chips{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.chip{aspect-ratio:5/7;min-height:44px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);font:800 clamp(15px,3.6vw,22px)/1 "Archivo",sans-serif;display:grid;place-items:center;box-shadow:0 2px 0 var(--line);transition:transform .15s,opacity .15s}
+.chip.r{color:var(--red)}.chip.b{color:var(--blk)}
+.chip.off{opacity:.22;box-shadow:none;transform:translateY(2px);text-decoration:line-through}
+.row{display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center;margin:6px 0 4px}
+.step{display:flex;align-items:center;gap:8px}
+.step b{font-weight:400;font-size:15px;margin-right:4px}
+.step button{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);font-size:20px;line-height:1}
+.step output{font:800 26px/1 "Archivo",sans-serif;width:26px;text-align:center}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;padding:3px;background:var(--soft)}
+.seg button{border:0;background:none;border-radius:999px;padding:9px 16px;min-height:44px;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:700}
+.tools{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.ghost{border:1.5px solid var(--line);background:none;border-radius:999px;padding:9px 16px;min-height:44px;font-size:15px}
+</style>
+<section aria-label="局面">
+  <div class="hand"><div class="lab"><strong>我手上（紅）</strong><span id="mineN"></span></div><div class="chips" id="mine"></div></div>
+  <div class="hand"><div class="lab"><strong>對手手上（黑）</strong><span id="theirsN"></span></div><div class="chips" id="theirs"></div></div>
+  <div class="row">
+    <div class="step"><b>我</b><button data-s="me" data-d="-1" aria-label="我的分數減一">−</button><output id="sMe" class="num">0</output><button data-s="me" data-d="1" aria-label="我的分數加一">+</button></div>
+    <div class="step"><b>對手</b><button data-s="op" data-d="-1" aria-label="對手分數減一">−</button><output id="sOp" class="num">0</output><button data-s="op" data-d="1" aria-label="對手分數加一">+</button></div>
+  </div>
+  <div class="row">
+    <span style="font-size:15px">這輪誰先決定猜不猜</span>
+    <div class="seg" role="group"><button id="fMe" aria-pressed="true">我</button><button id="fOp" aria-pressed="false">對手</button></div>
+  </div>
+  <div class="tools"><button class="ghost" id="reset">重新開局</button></div>
+</section>
+
+<style>
+.verdict{margin-top:28px;border-top:2px solid var(--ink);padding-top:18px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 22px;align-items:end}
+.big{font:800 clamp(52px,14vw,84px)/.9 "Archivo",sans-serif;letter-spacing:-.02em}
+.big small{font-size:.4em;font-weight:700;margin-left:2px}
+.vtxt{color:var(--mute);font-size:15px;padding-bottom:6px}
+.vtxt strong{color:var(--ink)}
+.msg{margin-top:24px;padding:14px 16px;border-radius:10px;background:var(--soft);color:var(--mute)}
+.draw{margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.draw button{border:0;background:var(--red);color:#fff;border-radius:999px;padding:11px 20px;min-height:44px;font-weight:700}
+.draw output{font-size:17px;font-weight:700}
+@media(max-width:600px){.verdict{grid-template-columns:1fr}}
+</style>
+<section aria-live="polite">
+  <div id="status" class="msg">載入策略資料中…</div>
+  <div id="out" hidden>
+    <div class="verdict"><div class="big num" id="win"></div><div class="vtxt" id="wtxt"></div></div>
+    <div class="draw"><button id="drawBtn">幫我抽一手</button><output id="drawOut"></output></div>
+  </div>
+</section>
+
+<style>
+.mix{margin-top:28px}
+.mix .note{color:var(--mute);font-size:14px;margin:-4px 0 12px}
+.mr{display:grid;grid-template-columns:44px minmax(0,1fr) 58px;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.mr .c{font:800 22px/1 "Archivo",sans-serif;text-align:center}
+.bar{height:22px;border-radius:5px;background:var(--soft);position:relative;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--ink);border-radius:5px}
+.bar u{position:absolute;inset:0 auto 0 0;background:repeating-linear-gradient(135deg,var(--red) 0 5px,color-mix(in srgb,var(--red) 70%,transparent) 5px 10px);border-radius:5px}
+.mr .p{text-align:right;font:700 17px/1 "Archivo",sans-serif;white-space:nowrap}
+.mr .g{grid-column:2/4;font-size:13.5px;color:var(--mute);margin-top:-2px}
+.mr .g b{color:var(--red);font-weight:700}
+.key{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-bottom:6px}
+.key span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--ink)}
+.key span.gk::before{background:var(--red)}
+details{margin-top:26px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700}
+.foot{margin-top:30px;font-size:13.5px;color:var(--mute)}
+</style>
+<section class="mix" id="mixSec" hidden>
+  <h2>我這輪的出牌比例</h2>
+  <p class="note" id="mixNote"></p>
+  <div class="key"><span>比大小</span><span class="gk">壓這張去猜</span></div>
+  <div id="mix"></div>
+  <details><summary>對手的均衡打法</summary><p class="note" id="oppNote"></p><div id="opp"></div></details>
+</section>
+
+<p class="foot">規則假設：差 3 以上大的贏、否則小的贏；同點平手不計分、先手不變；先決定的人猜了就由猜牌定勝負，後手不能再猜；猜對 +2、猜錯對手 +1；不論猜不猜，兩張牌都用掉；先拿 4 勝者贏，10 張打完沒人到 4 算平手。均衡不一定唯一，這裡給的是其中一組；牌少於 7 張時由瀏覽器即時計算。</p>
+</div>
+
+<script src="../core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const st = { mine: 1023, theirs: 1023, me: 0, op: 0, first: 'me' };
+try { Object.assign(st, JSON.parse(localStorage.getItem('rbduel') || '{}')); } catch (e) {}
+let ready = false, last = null, timer = 0;
+const pct = v => (v * 100).toFixed(v > 0.995 || v < 0.005 ? 1 : 0) + '%';
+
+function chips(id, key, cls) {
+  $(id).innerHTML = Array.from({ length: 10 }, (_, i) => {
+    const on = st[key] >> i & 1;
+    return `<button class="chip ${cls}${on ? '' : ' off'}" data-k="${key}" data-c="${i + 1}" aria-pressed="${!!on}" aria-label="${key === 'mine' ? '我的' : '對手的'} ${i + 1}">${i + 1}</button>`;
+  }).join('');
+}
+function paint() {
+  chips('mine', 'mine', 'r'); chips('theirs', 'theirs', 'b');
+  const a = Game.pop(st.mine), b = Game.pop(st.theirs);
+  $('mineN').textContent = `剩 ${a} 張`; $('theirsN').textContent = `剩 ${b} 張`;
+  $('sMe').value = st.me; $('sOp').value = st.op;
+  $('fMe').setAttribute('aria-pressed', st.first === 'me'); $('fOp').setAttribute('aria-pressed', st.first === 'op');
+  try { localStorage.setItem('rbduel', JSON.stringify(st)); } catch (e) {}
+  clearTimeout(timer); timer = setTimeout(run, 30);
+}
+function show(msg) { $('status').hidden = false; $('status').textContent = msg; $('out').hidden = true; $('mixSec').hidden = true; }
+
+function rows(list, iAmSecond) {
+  return list.sort((x, y) => x.card - y.card).filter(e => e.p > 0.0005).map(e => {
+    const plain = e.p - e.guess;
+    const tg = Object.entries(e.targets).sort((x, y) => y[1] - x[1]).filter(t => t[1] / e.p > 0.01)
+      .map(([v, p]) => `猜 ${v}（${pct(p / e.guess)}）`).join('、');
+    const g = e.guess > 0.0005 ? `<div class="g">出這張時 <b>${pct(e.guess / e.p)}</b> ${iAmSecond ? '在對方沒猜時' : ''}去猜：${tg}</div>` : '';
+    return `<div class="mr"><div class="c" style="color:${iAmSecond === null ? 'var(--blk)' : 'var(--red)'}">${e.card}</div>
+      <div class="bar"><i style="width:${(e.p * 100).toFixed(1)}%"></i><u style="width:${(e.guess * 100).toFixed(1)}%"></u></div>
+      <div class="p">${pct(e.p)}</div>${g}</div>`;
+  }).join('');
+}
+
+function run() {
+  if (!ready) return;
+  const a = Game.pop(st.mine), b = Game.pop(st.theirs);
+  if (a !== b) return show(`兩邊剩下的牌數要一樣（現在是 ${a} 對 ${b}）。`);
+  if (a === 0) return show('牌都出完了。');
+  show('計算中…');
+  setTimeout(() => {
+    const first = st.first === 'me';
+    last = Game.analyse(st.mine, st.theirs, st.me, st.op, first);
+    $('status').hidden = true; $('out').hidden = false; $('mixSec').hidden = false;
+    $('win').innerHTML = (last.win * 100).toFixed(1) + '<small>%</small>';
+    $('wtxt').innerHTML = `雙方都照最佳策略打，<strong>我最後贏下整場</strong>的機率。`;
+    $('mixNote').textContent = first
+      ? '我先決定：先蓋牌，再看要不要猜。斜紋部分是「出這張並且猜」的比例。'
+      : '對手先決定：只有對手選擇不猜時，我才輪到決定要不要猜；斜紋就是那種情況下要猜的比例。';
+    $('mix').innerHTML = rows(last.mine, !first);
+    $('oppNote').textContent = '這是對手的最佳混合策略，看對方的習慣是否偏離它，就知道能怎麼占便宜。';
+    $('opp').innerHTML = rows(last.theirs, null);
+    $('drawOut').textContent = '';
+  }, 20);
+}
+
+function draw() {
+  if (!last) return;
+  let r = Math.random(), pick = null;
+  for (const e of last.mine) { if (r < e.p) { pick = e; break; } r -= e.p; }
+  pick = pick || last.mine[last.mine.length - 1];
+  let msg = `出 ${pick.card}`;
+  if (Math.random() < pick.guess / pick.p) {
+    let t = Math.random() * pick.guess, g = null;
+    for (const [v, p] of Object.entries(pick.targets)) { if (t < p) { g = v; break; } t -= p; }
+    g = g || Object.keys(pick.targets)[0];
+    msg += st.first === 'me' ? `，然後猜對手是 ${g}` : `；如果對手沒猜，就猜 ${g}`;
+  } else msg += '，不猜';
+  $('drawOut').textContent = msg;
+}
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('.chip');
+  if (c) { st[c.dataset.k] ^= 1 << (c.dataset.c - 1); return paint(); }
+  const s = e.target.closest('[data-s]');
+  if (s) { st[s.dataset.s] = Math.max(0, Math.min(3, st[s.dataset.s] + +s.dataset.d)); return paint(); }
+});
+$('fMe').onclick = () => { st.first = 'me'; paint(); };
+$('fOp').onclick = () => { st.first = 'op'; paint(); };
+$('reset').onclick = () => { Object.assign(st, { mine: 1023, theirs: 1023, me: 0, op: 0, first: 'me' }); paint(); };
+$('drawBtn').onclick = draw;
+
+paint();
+(async () => {
+  try {
+    const res = await fetch("../values.json");
+    const reader = res.body.getReader(); const parts = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      parts.push(value); got += value.length;
+      $('status').textContent = `載入策略資料中… ${(got / 1048576).toFixed(1)} / 2.7 MB`;
+    }
+    const buf = new Uint8Array(got); let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+    Game.load(JSON.parse(new TextDecoder().decode(buf))[0]);
+    ready = true; run();
+  } catch (err) { show('策略資料載入失敗，請重新整理。'); }
+})();
+}
+</script>
+</body>
+</html>
