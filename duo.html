@@ -52,6 +52,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
     <button class="btn red" type="submit" id="joinBtn">進入房間</button>
     <div class="err" id="joinErr" aria-live="polite"></div>
     <p>先進房間的人當房主，第二個人進來就開打。不用註冊；任何網路都能連，包括手機行動網路。</p>
+    <p style="font-size:12.5px">連線版本 3・兩邊都要看到這行一樣的版本才連得上。</p>
   </form>
 </section>
 
@@ -217,7 +218,7 @@ function doAct(a) { if (role === 'h') act('h', a); else send({ t: 'act', a }); }
 
 function join(code) {
   $('joinErr').textContent = '連線中…'; $('joinBtn').disabled = true;
-  base = 'shaoen-cards/v2/room-' + code;
+  base = 'shaoen-cards/v2/room-' + code; curCode = code;
   try { myId = localStorage.getItem('shaoen-id-' + code) || ''; } catch (e) {}
   if (!myId) { myId = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('shaoen-id-' + code, myId); } catch (e) {} }
   claims = []; role = null; S = null; linked = false;
@@ -225,7 +226,8 @@ function join(code) {
   const failT = setTimeout(() => { if (!role) { $('joinErr').textContent = '連不上連線伺服器，請檢查網路後再試。'; $('joinBtn').disabled = false; try { cli.end(true); } catch (e) {} cli = null; } }, 12000);
   cli.on('connect', () => {
     if (role) return; // reconnect: subscriptions are restored below
-    cli.subscribe([base + '/host', base + '/state', base + '/up', base + '/down'], { qos: 1 }, () => {
+    cli.subscribe([base + '/host', base + '/state', base + '/up', base + '/down', base + '/probe'], { qos: 1 }, () => {
+      pub('/probe', { from: myId });
       // collect existing claims for a moment, then decide host or guest
       joinTimer = setTimeout(() => decide(code, failT), 1500);
     });
@@ -234,7 +236,16 @@ function join(code) {
   cli.on('message', (topic, buf) => {
     const sub = topic.slice(base.length); let d = null;
     try { d = buf.length ? JSON.parse(buf.toString()) : null; } catch (e) { return; }
-    if (sub === '/host') { if (d && d.id) { claims = claims.filter(c => c.id !== d.id); claims.push(d); if (role === 'g' && d.id === hostId) peerSeen = now(); } return; }
+    if (sub === '/probe') { if (role === 'h' && d && d.from !== myId) pub('/host', myClaim(), true); return; }
+    if (sub === '/host') {
+      if (d && d.id) {
+        d.seen = now(); claims = claims.filter(c => c.id !== d.id); claims.push(d);
+        if (role === 'g' && d.id === hostId) peerSeen = now();
+        // two hosts in one room (e.g. the first claim never reached us): the later one steps down
+        if (role === 'h' && d.id !== myId && !linked && (d.since < mySince || (d.since === mySince && d.id < myId))) { clearInterval(beat); becomeGuest(curCode, d); }
+      }
+      return;
+    }
     if (sub === '/state' && d && d.s) {
       lastState = d;
       if (role === 'g' && d.hostId === hostId && (!S || d.s.gid !== S.gid || d.s.seq >= S.seq)) { S = d.s; peerSeen = now(); if (!linked) { linked = true; } render(); }
@@ -255,17 +266,21 @@ function join(code) {
   });
   cli.on('error', () => {});
 }
-let hostId = '', guestId = '', lastState = null; const dead = new Set();
+let hostId = '', guestId = '', lastState = null, mySince = 0, curCode = '';
+const myClaim = () => ({ id: myId, name: myName, since: mySince, t: now() });
+// a claim counts as alive if it was sent recently, or if it just arrived live (not as an old stored copy)
+const alive = c => now() - c.t < 45000 || now() - c.seen < 15000; const dead = new Set();
 function decide(code, failT) {
   clearTimeout(failT);
-  const fresh = claims.filter(c => now() - c.t < 45000 && !dead.has(c.id));
-  const other = fresh.filter(c => c.id !== myId).sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1))[0];
+  const fresh = claims.filter(c => alive(c) && !dead.has(c.id));
+  const other = fresh.filter(c => c.id !== myId).sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : 1))[0];
   if (other) { becomeGuest(code, other); return; }
   // claim the room, then settle a race if someone claimed at the same moment
-  const mine = { id: myId, name: myName, t: now() };
+  mySince = now();
+  const mine = myClaim();
   pub('/host', mine, true);
   setTimeout(() => {
-    const rival = claims.filter(c => c.id !== myId && !dead.has(c.id) && now() - c.t < 45000 && (c.t < mine.t || (c.t === mine.t && c.id < myId)))[0];
+    const rival = claims.filter(c => c.id !== myId && !dead.has(c.id) && alive(c) && (c.since < mine.since || (c.since === mine.since && c.id < myId)))[0];
     if (rival) becomeGuest(code, rival); else becomeHost(code);
   }, 1200);
 }
@@ -275,7 +290,7 @@ function becomeHost(code) {
   enterGame(code);
   if (!S) setMsg('等對手進房…<small>把房號 ' + esc(code) + ' 告訴對手。</small>');
   clearInterval(beat);
-  beat = setInterval(() => { pub('/host', { id: myId, name: myName, t: now() }, true); checkPeer(); }, 10000);
+  beat = setInterval(() => { pub('/host', myClaim(), true); checkPeer(); }, 10000);
   if (S) broadcast();
 }
 function becomeGuest(code, claim) {
