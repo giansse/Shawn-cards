@@ -51,7 +51,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
     <label>房號（兩人輸入一樣的數字）<input id="codeIn" class="code" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" required placeholder="1234"></label>
     <button class="btn red" type="submit" id="joinBtn">進入房間</button>
     <div class="err" id="joinErr" aria-live="polite"></div>
-    <p>先進房間的人當房主，第二個人進來就開打。雙方直接連線，不用註冊。</p>
+    <p>先進房間的人當房主，第二個人進來就開打。不用註冊；任何網路都能連，包括手機行動網路。</p>
   </form>
 </section>
 
@@ -133,7 +133,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
 </section>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -143,18 +143,16 @@ const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;
 const other = r => (r === 'h' ? 'g' : 'h');
 const NAMES = ['剪刀', '石頭', '布'];
 
-// Optional own signaling server for testing: ?peer=host:port
-const qp = new URLSearchParams(location.search).get('peer');
-const peerOpts = qp ? { host: qp.split(':')[0], port: +qp.split(':')[1], path: '/', secure: false } : {};
-const PREFIX = 'shaoen-cards-v1-';
+// Relay broker; ?broker=ws://host:port for testing
+const BROKER = new URLSearchParams(location.search).get('broker') || 'wss://broker.emqx.io:8084/mqtt';
 
-let peer = null, conn = null, role = null, myName = '', S = null, sel = 0, peekTimer = 0;
+let role = null, myName = '', S = null, sel = 0, peekTimer = 0;
 try { $('nameIn').value = localStorage.getItem('shaoen-name') || ''; } catch (e) {}
 const cheater = () => myName.trim().toLowerCase() === 'hoing';
 
 /* ---------- host-side game logic (authoritative) ---------- */
 function freshGame(names) {
-  return { phase: 'rps', names, hand: { h: ALL, g: ALL }, score: { h: 0, g: 0 }, first: null, round: 0,
+  return { gid: Math.random().toString(36).slice(2, 8), phase: 'rps', names, hand: { h: ALL, g: ALL }, score: { h: 0, g: 0 }, first: null, round: 0,
     sel: { h: 0, g: 0 }, rps: { h: 0, g: 0 }, decided: null, ready: { h: false, g: false }, log: [], note: '', last: null, seq: 0 };
 }
 function cmp(a, b) { if (a === b) return 0; const hi = Math.max(a, b), lo = Math.min(a, b); const w = hi - lo >= 3 ? hi : lo; return w === a ? 1 : -1; }
@@ -209,53 +207,97 @@ function resolve(guesser, val) {
   s.phase = s.score.h >= 4 || s.score.g >= 4 || s.hand.h === 0 ? 'over' : 'result';
 }
 
-/* ---------- networking ---------- */
-function send(o) { try { if (conn && conn.open) conn.send(o); } catch (e) {} }
-function broadcast() { send({ t: 'state', s: S }); render(); }
+/* ---------- networking: relay through a public MQTT broker (works on any network) ---------- */
+let cli = null, base = '', myId = '', linked = false, peerSeen = 0, beat = 0, joinTimer = 0, claims = [];
+const now = () => Date.now();
+function pub(sub, o, retain) { if (cli) cli.publish(base + sub, o === null ? '' : JSON.stringify(o), { qos: 1, retain: !!retain }); }
+function send(o) { if (role === 'h') pub('/state', { hostId: myId, ts: now(), s: o.s }, true); else pub('/up', Object.assign({ from: myId }, o)); }
+function broadcast() { if (S) send({ s: S }); render(); }
 function doAct(a) { if (role === 'h') act('h', a); else send({ t: 'act', a }); }
 
 function join(code) {
   $('joinErr').textContent = '連線中…'; $('joinBtn').disabled = true;
-  const id = PREFIX + code;
-  peer = new Peer(id, peerOpts);
-  peer.on('open', () => { role = 'h'; enterGame(code); S = null; setMsg('等對手進房…<small>把房號 ' + esc(code) + ' 告訴對手。</small>'); });
-  peer.on('connection', c => {
-    if (conn && conn.open) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 300); }); return; }
-    conn = c; wire(c);
+  base = 'shaoen-cards/v2/room-' + code;
+  try { myId = localStorage.getItem('shaoen-id-' + code) || ''; } catch (e) {}
+  if (!myId) { myId = Math.random().toString(36).slice(2, 10); try { localStorage.setItem('shaoen-id-' + code, myId); } catch (e) {} }
+  claims = []; role = null; S = null; linked = false;
+  cli = mqtt.connect(BROKER, { clientId: 'sc-' + myId + '-' + Math.random().toString(36).slice(2, 6), clean: true, connectTimeout: 8000, reconnectPeriod: 2000, keepalive: 20 });
+  const failT = setTimeout(() => { if (!role) { $('joinErr').textContent = '連不上連線伺服器，請檢查網路後再試。'; $('joinBtn').disabled = false; try { cli.end(true); } catch (e) {} cli = null; } }, 12000);
+  cli.on('connect', () => {
+    if (role) return; // reconnect: subscriptions are restored below
+    cli.subscribe([base + '/host', base + '/state', base + '/up', base + '/down'], { qos: 1 }, () => {
+      // collect existing claims for a moment, then decide host or guest
+      joinTimer = setTimeout(() => decide(code, failT), 1500);
+    });
   });
-  peer.on('error', err => {
-    if (err.type === 'unavailable-id' && !role) { peer.destroy(); joinAsGuest(code); return; }
-    if (err.type === 'peer-unavailable') { $('joinErr').textContent = '找不到房主，請再試一次。'; $('joinBtn').disabled = false; return; }
-    if (!role) { $('joinErr').textContent = '連線失敗：' + err.type; $('joinBtn').disabled = false; }
-    else setMsg('連線出問題了（' + esc(err.type) + '）。');
-  });
-}
-function joinAsGuest(code) {
-  peer = new Peer(peerOpts);
-  peer.on('open', () => {
-    conn = peer.connect(PREFIX + code, { reliable: true });
-    wire(conn);
-    conn.on('open', () => { role = 'g'; enterGame(code); send({ t: 'hello', name: myName }); setMsg('連上了，等房主…'); });
-  });
-  peer.on('error', err => {
-    if (!role) { $('joinErr').textContent = err.type === 'peer-unavailable' ? '找不到這個房間，請再試一次。' : '連線失敗：' + err.type; $('joinBtn').disabled = false; }
-  });
-}
-function wire(c) {
-  c.on('data', d => {
-    if (!d || typeof d !== 'object') return;
-    if (role === 'h') {
-      if (d.t === 'hello') {
+  cli.on('reconnect', () => { if (role) setMsg('網路不穩，重新連線中…'); });
+  cli.on('message', (topic, buf) => {
+    const sub = topic.slice(base.length); let d = null;
+    try { d = buf.length ? JSON.parse(buf.toString()) : null; } catch (e) { return; }
+    if (sub === '/host') { if (d && d.id) { claims = claims.filter(c => c.id !== d.id); claims.push(d); if (role === 'g' && d.id === hostId) peerSeen = now(); } return; }
+    if (sub === '/state' && d && d.s) {
+      lastState = d;
+      if (role === 'g' && d.hostId === hostId && (!S || d.s.gid !== S.gid || d.s.seq >= S.seq)) { S = d.s; peerSeen = now(); if (!linked) { linked = true; } render(); }
+      if (role === 'h' && d.hostId === myId && !S && now() - (d.ts || 0) < 600000) { S = d.s; render(); } // host came back: resume
+      return;
+    }
+    if (sub === '/up' && role === 'h' && d && d.from && d.from !== myId) {
+      if (guestId && d.from !== guestId && now() - peerSeen < 40000) { pub('/down', { to: d.from, t: 'full' }); return; }
+      guestId = d.from; peerSeen = now(); linked = true;
+      if (d.t === 'hello' || (d.t === 'ping' && !S)) {
         const gName = String(d.name || '對手').slice(0, 16);
         if (!S) S = freshGame({ h: myName, g: gName }); else S.names.g = gName;
         broadcast();
       } else if (d.t === 'act' && d.a) act('g', d.a);
-    } else {
-      if (d.t === 'state' && d.s && (!S || d.s.seq >= S.seq)) { S = d.s; render(); }
-      if (d.t === 'full') { $('joinErr').textContent = '這個房間已經有兩個人了。'; leave(true); }
+      return;
     }
+    if (sub === '/down' && d && d.to === myId && d.t === 'full') { $('joinErr').textContent = '這個房間已經有兩個人在打了，換個房號吧。'; leave(true); }
   });
-  c.on('close', () => { if (role) setMsg('對手斷線了。<small>' + (role === 'h' ? '對手重新進房就能接著打。' : '重新進入房間可以再連上。') + '</small>'); if (role === 'h') conn = null; renderActs(); });
+  cli.on('error', () => {});
+}
+let hostId = '', guestId = '', lastState = null; const dead = new Set();
+function decide(code, failT) {
+  clearTimeout(failT);
+  const fresh = claims.filter(c => now() - c.t < 45000 && !dead.has(c.id));
+  const other = fresh.filter(c => c.id !== myId).sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1))[0];
+  if (other) { becomeGuest(code, other); return; }
+  // claim the room, then settle a race if someone claimed at the same moment
+  const mine = { id: myId, name: myName, t: now() };
+  pub('/host', mine, true);
+  setTimeout(() => {
+    const rival = claims.filter(c => c.id !== myId && !dead.has(c.id) && now() - c.t < 45000 && (c.t < mine.t || (c.t === mine.t && c.id < myId)))[0];
+    if (rival) becomeGuest(code, rival); else becomeHost(code);
+  }, 1200);
+}
+function becomeHost(code) {
+  role = 'h';
+  if (!S && lastState && lastState.hostId === myId && now() - (lastState.ts || 0) < 600000) { S = lastState.s; linked = true; peerSeen = now(); }
+  enterGame(code);
+  if (!S) setMsg('等對手進房…<small>把房號 ' + esc(code) + ' 告訴對手。</small>');
+  clearInterval(beat);
+  beat = setInterval(() => { pub('/host', { id: myId, name: myName, t: now() }, true); checkPeer(); }, 10000);
+  if (S) broadcast();
+}
+function becomeGuest(code, claim) {
+  role = 'g'; hostId = claim.id; peerSeen = now(); enterGame(code);
+  setMsg('連上了，等房主…');
+  send({ t: 'hello', name: myName });
+  const retry = setInterval(() => { if (role !== 'g' || S) clearInterval(retry); else send({ t: 'hello', name: myName }); }, 1500);
+  // a claim left behind by a host who closed the page: nobody answers, so take the room over
+  setTimeout(() => {
+    if (role === 'g' && !S && hostId === claim.id) {
+      dead.add(claim.id); clearInterval(retry); clearInterval(beat); role = null; hostId = '';
+      $('gameView').hidden = true; $('joinView').hidden = false; $('joinErr').textContent = '連線中…';
+      decide(code, 0);
+    }
+  }, 6000);
+  clearInterval(beat);
+  beat = setInterval(() => { send({ t: 'ping', name: myName }); checkPeer(); }, 10000);
+}
+function checkPeer() {
+  if (!linked) return;
+  const gone = now() - peerSeen > 35000;
+  if (gone) { setMsg('對手好像斷線了…<small>' + (role === 'h' ? '對手用同一個房號回來就能接著打。' : '等房主回來，或離開後重新進房。') + '</small>'); $('acts').innerHTML = ''; }
 }
 function enterGame(code) {
   $('joinView').hidden = true; $('gameView').hidden = false;
@@ -264,8 +306,9 @@ function enterGame(code) {
   render();
 }
 function leave(silent) {
-  try { conn && conn.close(); } catch (e) {} try { peer && peer.destroy(); } catch (e) {}
-  peer = conn = null; role = null; S = null; sel = 0;
+  clearInterval(beat); clearTimeout(joinTimer);
+  if (cli) { if (role === 'h') { pub('/host', null, true); pub('/state', null, true); } const c = cli; setTimeout(() => { try { c.end(); } catch (e) {} }, 400); }
+  cli = null; role = null; S = null; sel = 0; linked = false; hostId = guestId = '';
   $('gameView').hidden = true; $('joinView').hidden = false;
   if (!silent) $('joinErr').textContent = '';
 }
@@ -337,7 +380,7 @@ function message() {
 }
 function renderActs() {
   const A = $('acts');
-  if (!S || !conn || !conn.open) { A.innerHTML = ''; return; }
+  if (!S || !linked) { A.innerHTML = ''; return; }
   const me = role, op = other(role);
   const deciding = (S.phase === 'g1' && S.first === me) || (S.phase === 'g2' && S.first === op);
   if (!deciding) A.dataset.guessing = '';
@@ -358,7 +401,7 @@ $('joinForm').addEventListener('submit', e => {
   const code = $('codeIn').value.trim();
   if (!myName) { $('joinErr').textContent = '請輸入名字。'; return; }
   if (!/^[0-9]{3,8}$/.test(code)) { $('joinErr').textContent = '房號請輸入 3–8 位數字。'; return; }
-  if (typeof Peer === 'undefined') { $('joinErr').textContent = '連線元件載入失敗，請重新整理。'; return; }
+  if (typeof mqtt === 'undefined') { $('joinErr').textContent = '連線元件載入失敗，請重新整理。'; return; }
   try { localStorage.setItem('shaoen-name', myName); } catch (e) {}
   join(code);
 });
@@ -378,7 +421,7 @@ document.addEventListener('click', e => {
   if (t.id === 'next') return doAct({ type: 'next' });
 });
 $('leaveBtn').onclick = () => leave();
-window.addEventListener('beforeunload', () => { try { peer && peer.destroy(); } catch (e) {} });
+
 }
 </script>
 </body>
