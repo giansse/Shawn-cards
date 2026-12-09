@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>劭恩牌雙人對戰</title>
+<meta name="claude:search" content="Two-player online mode of Shao-En cards (劭恩牌), a red and black 1–10 card duel. Both players enter a name and the same room number to connect directly and play against each other with a shared scoreboard, face-down cards and a round log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quick, tense card duel between two friends
+   IDEA: the same card table as the single-player game, the opponent now a person across it
+   PICTURE: the table itself: two face-down slots that flip, your fan of red cards, theirs in black
+   COLOUR and TYPE: white ground, card red for you, ink black for the opponent, deep red table; Archivo numbers, Noto Sans TC text
+   LAYOUT: one column: mode switch, join form, then score, opponent hand, table, your hand, actions, log */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111114);--ink:light-dark(#141414,#f1f0ee);--mute:light-dark(#6b6b70,#a3a3aa);--line:light-dark(#e6e4e0,#2c2c31);--red:light-dark(#c8202c,#ff5c66);--blk:light-dark(#141414,#e9e8e6);--soft:light-dark(#f5f3f0,#1c1c20);--card:light-dark(#fff,#1f1f24);--table:light-dark(#8f1720,#5a0f15)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(16px,3vw,32px) max(4vw,14px) 48px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.num{font-family:"Archivo",sans-serif;font-variant-numeric:tabular-nums}
+.tabs{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;padding:3px;background:var(--soft);margin-bottom:14px}
+.tabs a{border-radius:999px;padding:8px 16px;min-height:40px;display:flex;align-items:center;color:inherit;text-decoration:none;font-size:14.5px}
+.tabs a[aria-current]{background:var(--ink);color:var(--bg);font-weight:700}
+h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="tabs" aria-label="模式"><a href="./">單人 vs AI</a><a href="duo.html" aria-current="page">雙人連線</a></nav>
+
+<style>
+.join{margin-top:14px;display:grid;gap:14px;max-width:420px}
+.join label{display:grid;gap:6px;font-size:15px}
+.join input{border:1.5px solid var(--line);border-radius:10px;padding:11px 14px;min-height:48px;font-size:17px;background:var(--card)}
+.join .code{font:800 26px/1 "Archivo",sans-serif;letter-spacing:.2em}
+.join p{margin:0;color:var(--mute);font-size:14px}
+.btn{border:0;border-radius:999px;padding:11px 22px;min-height:46px;font-weight:700;background:var(--ink);color:var(--bg)}
+.btn.red{background:var(--red);color:#fff}
+.btn.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.err{color:var(--red);font-size:14.5px;min-height:1.4em}
+</style>
+<section id="joinView">
+  <h1>劭恩牌雙人對戰</h1>
+  <form class="join" id="joinForm">
+    <label>你的名字<input id="nameIn" maxlength="16" autocomplete="nickname" required></label>
+    <label>房號（兩人輸入一樣的數字）<input id="codeIn" class="code" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" required placeholder="1234"></label>
+    <button class="btn red" type="submit" id="joinBtn">進入房間</button>
+    <div class="err" id="joinErr" aria-live="polite"></div>
+    <p>先進房間的人當房主，第二個人進來就開打。雙方直接連線，不用註冊。</p>
+  </form>
+</section>
+
+<style>
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.room{font-size:13.5px;color:var(--mute)}
+.score{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;border:2px solid var(--ink);border-radius:12px;padding:8px 14px}
+.score .side{display:flex;flex-direction:column;font-size:14px}
+.score .side.op{text-align:right}
+.score .pts{font:800 40px/1 "Archivo",sans-serif}
+.score .you .pts{color:var(--red)}
+.score .mid{font-size:12.5px;color:var(--mute);text-align:center;line-height:1.35}
+.dots{display:flex;gap:4px;margin-top:4px}.op .dots{justify-content:flex-end}
+.dots i{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;opacity:.5}
+.dots i.on{background:currentColor;opacity:1}
+.you .dots{color:var(--red)}.op .dots{color:var(--blk)}
+.nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab{font-size:13.5px;color:var(--mute);margin-bottom:6px;display:flex;justify-content:space-between}
+.mini{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
+.mini span{border-radius:6px;border:1.5px solid var(--line);text-align:center;font:800 15px/30px "Archivo",sans-serif;color:var(--blk)}
+.mini span.gone{opacity:.2;text-decoration:line-through}
+.table{margin-top:14px;background:var(--table);border-radius:18px;padding:18px 14px 16px;color:#fff;position:relative;box-shadow:inset 0 -6px 0 rgba(0,0,0,.18)}
+.slots{display:flex;justify-content:center;gap:clamp(18px,8vw,56px)}
+.slot{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;opacity:.9;max-width:40%}
+.pc{width:clamp(74px,20vw,96px);aspect-ratio:5/7;perspective:600px}
+.pc .in{position:relative;width:100%;height:100%;transition:transform .5s;transform-style:preserve-3d}
+.pc.up .in{transform:rotateY(180deg)}
+.pc .f,.pc .b{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;display:grid;place-items:center}
+.pc .b{background:repeating-linear-gradient(45deg,#1b1b1f 0 6px,#2a2a30 6px 12px);border:3px solid #fff;font:700 13px/1 "Archivo",sans-serif;color:rgba(255,255,255,.75)}
+.pc .f{background:#fff;transform:rotateY(180deg);font:800 clamp(34px,9vw,46px)/1 "Archivo",sans-serif;border:1px solid #ddd}
+.pc.empty .b{background:transparent;border:2px dashed rgba(255,255,255,.45)}.pc.empty .f{display:none}
+.pc.r .f{color:#c8202c}.pc.k .f{color:#141414}
+.msg{margin-top:14px;text-align:center;font-size:16.5px;font-weight:700;min-height:2.9em;text-wrap:balance}
+.msg small{display:block;font-weight:400;font-size:13.5px;opacity:.85}
+.peek{position:absolute;right:10px;bottom:8px;border:0;background:none;color:rgba(255,255,255,.28);font-size:12px;min-width:32px;min-height:32px;padding:0}
+.peekOut{position:absolute;right:12px;bottom:38px;font:700 12px/1 "Archivo",sans-serif;color:rgba(255,255,255,.55)}
+.hand{margin-top:16px}
+.cards{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.cd{aspect-ratio:5/7;min-height:46px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);color:var(--red);font:800 clamp(16px,4vw,24px)/1 "Archivo",sans-serif;display:grid;place-items:center;box-shadow:0 2px 0 var(--line);transition:transform .15s}
+.cd[aria-pressed=true]{transform:translateY(-8px);border-color:var(--red);box-shadow:0 6px 0 var(--red)}
+.cd:disabled{cursor:default}
+.cd.gone{opacity:.18;box-shadow:none}
+.acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:16px;min-height:48px}
+.pick{width:100%;text-align:center;font-size:14px;color:var(--mute)}
+.gpick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;width:100%;max-width:360px}
+.gpick button{min-height:46px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);font:800 20px/1 "Archivo",sans-serif;color:var(--blk)}
+.log{margin-top:22px;border-top:2px solid var(--ink);padding-top:10px}
+.log h2{font-size:16px;margin:0 0 6px}
+.log ol{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:2.4em 3.6em minmax(0,1fr) auto;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14.5px;align-items:center}
+.log li.none{display:block;color:var(--mute);font-size:14px}
+.log .n{color:var(--mute)}
+.log .cc{font:800 15px/1 "Archivo",sans-serif;white-space:nowrap}
+.log .cc b{color:var(--red)}
+.log .w{font-weight:700;white-space:nowrap}
+.log .w.me{color:var(--red)}
+.leave{margin-top:18px;text-align:center}
+</style>
+<section id="gameView" hidden>
+  <div class="top"><h1>劭恩牌雙人對戰</h1><div class="room" id="roomTag"></div></div>
+  <div class="score">
+    <div class="side you"><span class="nm" id="nMe">你</span><span class="pts num" id="pMe">0</span><div class="dots" id="dMe"></div></div>
+    <div class="mid" id="midTag">先拿 4 勝</div>
+    <div class="side op"><span class="nm" id="nOp">對手</span><span class="pts num" id="pOp">0</span><div class="dots" id="dOp"></div></div>
+  </div>
+  <div style="margin-top:16px"><div class="lab"><span>對手還沒出的牌</span><span id="opN"></span></div><div class="mini" id="opCards"></div></div>
+  <div class="table">
+    <div class="slots">
+      <div class="slot"><div class="pc r empty" id="slotMe"><div class="in"><div class="b"></div><div class="f"></div></div></div><span>你</span></div>
+      <div class="slot"><div class="pc k empty" id="slotOp"><div class="in"><div class="b"></div><div class="f"></div></div></div><span class="nm" id="nOp2">對手</span></div>
+    </div>
+    <div class="msg" id="msg" aria-live="polite"></div>
+    <div id="peekBox"></div>
+  </div>
+  <div class="hand"><div class="lab"><span>你的手牌</span><span id="meN"></span></div><div class="cards" id="myCards"></div></div>
+  <div class="acts" id="acts"></div>
+  <section class="log"><h2>對局紀錄</h2><ol id="log"></ol></section>
+  <div class="leave"><button class="btn ghost" id="leaveBtn">離開房間</button></div>
+</section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const ALL = 1023, has = (m, c) => (m >> (c - 1)) & 1, bit = c => 1 << (c - 1);
+const pop = m => { let n = 0; while (m) { m &= m - 1; n++; } return n; };
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const other = r => (r === 'h' ? 'g' : 'h');
+const NAMES = ['剪刀', '石頭', '布'];
+
+// Optional own signaling server for testing: ?peer=host:port
+const qp = new URLSearchParams(location.search).get('peer');
+const peerOpts = qp ? { host: qp.split(':')[0], port: +qp.split(':')[1], path: '/', secure: false } : {};
+const PREFIX = 'shaoen-cards-v1-';
+
+let peer = null, conn = null, role = null, myName = '', S = null, sel = 0, peekTimer = 0;
+try { $('nameIn').value = localStorage.getItem('shaoen-name') || ''; } catch (e) {}
+const cheater = () => myName.trim().toLowerCase() === 'hoing';
+
+/* ---------- host-side game logic (authoritative) ---------- */
+function freshGame(names) {
+  return { phase: 'rps', names, hand: { h: ALL, g: ALL }, score: { h: 0, g: 0 }, first: null, round: 0,
+    sel: { h: 0, g: 0 }, rps: { h: 0, g: 0 }, decided: null, ready: { h: false, g: false }, log: [], note: '', last: null, seq: 0 };
+}
+function cmp(a, b) { if (a === b) return 0; const hi = Math.max(a, b), lo = Math.min(a, b); const w = hi - lo >= 3 ? hi : lo; return w === a ? 1 : -1; }
+
+function act(r, a) {
+  const s = S; if (!s) return;
+  if (a.type === 'rps' && s.phase === 'rps' && !s.rps[r] && [1, 2, 3].includes(a.v)) {
+    s.rps[r] = a.v;
+    if (s.rps.h && s.rps.g) {
+      const h = s.rps.h - 1, g = s.rps.g - 1;
+      if (h === g) { s.note = `雙方都出${NAMES[h]}，再猜一次。`; s.rps = { h: 0, g: 0 }; }
+      else { const hWin = (h - g + 3) % 3 === 1; s.first = hWin ? 'g' : 'h';
+        s.note = `${s.names.h} 出${NAMES[h]}、${s.names.g} 出${NAMES[g]}：${s.names[hWin ? 'h' : 'g']} 猜拳贏，第一輪當後手。`;
+        s.phase = 'pick'; }
+    }
+  } else if (a.type === 'pick' && s.phase === 'pick' && !s.sel[r] && has(s.hand[r], a.c)) {
+    s.sel[r] = a.c;
+    if (s.sel.h && s.sel.g) { s.phase = 'g1'; s.note = ''; }
+  } else if (a.type === 'decide' && s.phase === 'g1' && r === s.first && validGuess(r, a.v)) {
+    if (a.v) resolve(r, a.v); else { s.phase = 'g2'; s.decided = 'pass'; }
+  } else if (a.type === 'decide' && s.phase === 'g2' && r === other(s.first) && validGuess(r, a.v)) {
+    resolve(a.v ? r : null, a.v);
+  } else if (a.type === 'next' && (s.phase === 'result' || s.phase === 'over')) {
+    s.ready[r] = true;
+    if (s.ready.h && s.ready.g) {
+      if (s.phase === 'over') { const n = s.names; S = freshGame(n); S.seq = s.seq; }
+      else { s.phase = 'pick'; s.sel = { h: 0, g: 0 }; s.decided = null; s.ready = { h: false, g: false }; s.note = ''; s.last = null; }
+    }
+  } else return;
+  S.seq++;
+  broadcast();
+}
+function validGuess(r, v) { return v === 0 || (Number.isInteger(v) && has(S.hand[other(r)], v)); }
+
+function resolve(guesser, val) {
+  const s = S, h = s.sel.h, g = s.sel.g;
+  let win = null, add = { h: 0, g: 0 }, how;
+  if (guesser) {
+    const target = guesser === 'h' ? g : h, right = val === target, o = other(guesser);
+    how = `${s.names[guesser]} 猜 ${val}，${right ? '猜中' : '沒中'}`;
+    if (right) { add[guesser] = 2; win = guesser; } else { add[o] = 1; win = o; }
+  } else {
+    const c = cmp(h, g); win = c > 0 ? 'h' : c < 0 ? 'g' : null; if (win) add[win] = 1;
+    const d = Math.abs(h - g); how = c === 0 ? '同點平手' : d >= 3 ? `差 ${d}，大的贏` : `差 ${d}，小的贏`;
+  }
+  s.score.h += add.h; s.score.g += add.g;
+  s.hand.h &= ~bit(h); s.hand.g &= ~bit(g);
+  s.log.push({ h, g, how, win, pts: win ? add[win] : 0 });
+  s.last = { h, g, how, win, pts: win ? add[win] : 0 };
+  if (win) s.first = win;
+  s.round++; s.ready = { h: false, g: false };
+  s.phase = s.score.h >= 4 || s.score.g >= 4 || s.hand.h === 0 ? 'over' : 'result';
+}
+
+/* ---------- networking ---------- */
+function send(o) { try { if (conn && conn.open) conn.send(o); } catch (e) {} }
+function broadcast() { send({ t: 'state', s: S }); render(); }
+function doAct(a) { if (role === 'h') act('h', a); else send({ t: 'act', a }); }
+
+function join(code) {
+  $('joinErr').textContent = '連線中…'; $('joinBtn').disabled = true;
+  const id = PREFIX + code;
+  peer = new Peer(id, peerOpts);
+  peer.on('open', () => { role = 'h'; enterGame(code); S = null; setMsg('等對手進房…<small>把房號 ' + esc(code) + ' 告訴對手。</small>'); });
+  peer.on('connection', c => {
+    if (conn && conn.open) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 300); }); return; }
+    conn = c; wire(c);
+  });
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id' && !role) { peer.destroy(); joinAsGuest(code); return; }
+    if (err.type === 'peer-unavailable') { $('joinErr').textContent = '找不到房主，請再試一次。'; $('joinBtn').disabled = false; return; }
+    if (!role) { $('joinErr').textContent = '連線失敗：' + err.type; $('joinBtn').disabled = false; }
+    else setMsg('連線出問題了（' + esc(err.type) + '）。');
+  });
+}
+function joinAsGuest(code) {
+  peer = new Peer(peerOpts);
+  peer.on('open', () => {
+    conn = peer.connect(PREFIX + code, { reliable: true });
+    wire(conn);
+    conn.on('open', () => { role = 'g'; enterGame(code); send({ t: 'hello', name: myName }); setMsg('連上了，等房主…'); });
+  });
+  peer.on('error', err => {
+    if (!role) { $('joinErr').textContent = err.type === 'peer-unavailable' ? '找不到這個房間，請再試一次。' : '連線失敗：' + err.type; $('joinBtn').disabled = false; }
+  });
+}
+function wire(c) {
+  c.on('data', d => {
+    if (!d || typeof d !== 'object') return;
+    if (role === 'h') {
+      if (d.t === 'hello') {
+        const gName = String(d.name || '對手').slice(0, 16);
+        if (!S) S = freshGame({ h: myName, g: gName }); else S.names.g = gName;
+        broadcast();
+      } else if (d.t === 'act' && d.a) act('g', d.a);
+    } else {
+      if (d.t === 'state' && d.s && (!S || d.s.seq >= S.seq)) { S = d.s; render(); }
+      if (d.t === 'full') { $('joinErr').textContent = '這個房間已經有兩個人了。'; leave(true); }
+    }
+  });
+  c.on('close', () => { if (role) setMsg('對手斷線了。<small>' + (role === 'h' ? '對手重新進房就能接著打。' : '重新進入房間可以再連上。') + '</small>'); if (role === 'h') conn = null; renderActs(); });
+}
+function enterGame(code) {
+  $('joinView').hidden = true; $('gameView').hidden = false;
+  $('roomTag').textContent = `房號 ${code}・${role === 'h' ? '房主' : '加入者'}`;
+  $('joinErr').textContent = ''; $('joinBtn').disabled = false;
+  render();
+}
+function leave(silent) {
+  try { conn && conn.close(); } catch (e) {} try { peer && peer.destroy(); } catch (e) {}
+  peer = conn = null; role = null; S = null; sel = 0;
+  $('gameView').hidden = true; $('joinView').hidden = false;
+  if (!silent) $('joinErr').textContent = '';
+}
+
+/* ---------- rendering ---------- */
+let lastShown = -1;
+function setMsg(h) { $('msg').innerHTML = h; }
+function slot(id, card, up, label) {
+  const el = $(id);
+  el.classList.toggle('empty', !card && !label); el.classList.toggle('up', !!up);
+  el.querySelector('.f').textContent = card || ''; el.querySelector('.b').textContent = label || '';
+}
+function render() {
+  if (!role) return;
+  const me = role, op = other(role);
+  if (!S) { renderActs(); return; }
+  const nm = S.names;
+  $('nMe').textContent = nm[me] + '（紅）'; $('nOp').textContent = nm[op] + '（黑）'; $('nOp2').textContent = nm[op];
+  $('pMe').textContent = S.score[me]; $('pOp').textContent = S.score[op];
+  const dots = s => Array.from({ length: 4 }, (_, i) => `<i class="${i < s ? 'on' : ''}"></i>`).join('');
+  $('dMe').innerHTML = dots(S.score[me]); $('dOp').innerHTML = dots(S.score[op]);
+  $('midTag').innerHTML = S.first ? `第 ${S.round + (S.phase === 'result' || S.phase === 'over' ? 0 : 1)} 輪<br>${S.first === me ? '你' : esc(nm[op])}先決定猜不猜` : '先拿 4 勝';
+  $('opCards').innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="${has(S.hand[op], i + 1) ? '' : 'gone'}">${i + 1}</span>`).join('');
+  $('opN').textContent = `剩 ${pop(S.hand[op])} 張`; $('meN').textContent = `剩 ${pop(S.hand[me])} 張`;
+  const canPick = S.phase === 'pick' && !S.sel[me];
+  if (!canPick) sel = 0;
+  $('myCards').innerHTML = Array.from({ length: 10 }, (_, i) => {
+    const c = i + 1, live = has(S.hand[me], c);
+    return `<button class="cd${live ? '' : ' gone'}" data-c="${c}" aria-pressed="${sel === c}" ${live && canPick ? '' : 'disabled'} aria-label="出 ${c}">${c}</button>`;
+  }).join('');
+  // table
+  const showing = (S.phase === 'result' || S.phase === 'over') && S.last;
+  if (showing) {
+    slot('slotMe', S.last[me], false); slot('slotOp', S.last[op], false);
+    if (lastShown !== S.seq) { lastShown = S.seq; const tok = S.seq; setTimeout(() => { if (S && S.seq === tok) { $('slotMe').classList.add('up'); $('slotOp').classList.add('up'); } }, 250); }
+    else { $('slotMe').classList.add('up'); $('slotOp').classList.add('up'); }
+  } else {
+    slot('slotMe', S.sel[me], false, S.sel[me] ? '' : '');
+    slot('slotOp', S.sel[op] ? 1 : 0, false);
+    $('slotMe').classList.toggle('empty', !S.sel[me]); $('slotOp').classList.toggle('empty', !S.sel[op]);
+    $('slotOp').querySelector('.f').textContent = '';
+  }
+  $('msg').innerHTML = message();
+  $('log').innerHTML = S.log.length ? S.log.map((r, i) => {
+    const res = r.win ? `${r.win === me ? '你' : esc(nm[op])} +${r.pts}` : '平手';
+    return `<li><span class="n">#${i + 1}</span><span class="cc"><b>${r[me]}</b> : ${r[op]}</span><span>${esc(r.how)}</span><span class="w ${r.win === me ? 'me' : ''}">${res}</span></li>`;
+  }).join('') : '<li class="none">還沒開始。</li>';
+  // hidden helper: only exists for one player name
+  $('peekBox').innerHTML = cheater() && ['pick', 'g1', 'g2'].includes(S.phase) ? '<button class="peek" id="peek" aria-label="·">·</button><span class="peekOut" id="peekOut"></span>' : '';
+  renderActs();
+}
+function message() {
+  const me = role, op = other(role), nm = S.names, on = esc(nm[op]);
+  switch (S.phase) {
+    case 'rps': return S.rps[me] ? `等 ${on} 出拳…` + (S.note ? `<small>${esc(S.note)}</small>` : '') : '先猜拳決定順序。<small>' + esc(S.note || '猜拳贏的人第一輪是後手。') + '</small>';
+    case 'pick': return (S.sel[me] ? `你蓋了 ${S.sel[me]}，等 ${on}…` : `第 ${S.round + 1} 輪：選一張牌蓋下。`) + `<small>${esc(S.note || (S.first === me ? '這輪你先決定要不要猜。' : on + ' 先決定要不要猜。'))}</small>`;
+    case 'g1': return S.first === me ? '兩張牌都蓋好了。<small>你先決定要不要猜。</small>' : `等 ${on} 決定要不要猜…`;
+    case 'g2': return S.first === me ? `你不猜。等 ${on} 決定…` : `${on} 不猜。<small>換你決定要不要猜。</small>`;
+    case 'result': case 'over': {
+      const L = S.last, w = L.win;
+      const head = S.phase === 'over'
+        ? (S.score[me] >= 4 ? `你贏了！${S.score[me]} : ${S.score[op]}` : S.score[op] >= 4 ? `${on} 贏了。${S.score[me]} : ${S.score[op]}` : '十張打完沒人到 4 勝，平手。')
+        : (w ? `${w === me ? '你' : on} +${L.pts}` : '平手');
+      const wait = S.ready[me] ? `<br>等 ${on} 按繼續…` : '';
+      return `${head}<small>${esc(L.how)}。${wait}</small>`;
+    }
+  }
+  return '';
+}
+function renderActs() {
+  const A = $('acts');
+  if (!S || !conn || !conn.open) { A.innerHTML = ''; return; }
+  const me = role, op = other(role);
+  const deciding = (S.phase === 'g1' && S.first === me) || (S.phase === 'g2' && S.first === op);
+  if (!deciding) A.dataset.guessing = '';
+  if (S.phase === 'rps' && !S.rps[me]) A.innerHTML = NAMES.map((t, i) => `<button class="btn ghost" data-rps="${i + 1}">${t}</button>`).join('');
+  else if (S.phase === 'pick' && !S.sel[me]) A.innerHTML = sel ? `<button class="btn red" id="place">蓋下 ${sel}</button>` : '<div class="pick">點一張牌，然後蓋下。</div>';
+  else if ((S.phase === 'g1' && S.first === me) || (S.phase === 'g2' && S.first === op)) {
+    A.innerHTML = A.dataset.guessing === '1'
+      ? '<div class="pick">猜對手蓋的是哪張</div><div class="gpick">' + Array.from({ length: 10 }, (_, i) => i + 1).filter(c => has(S.hand[op], c)).map(c => `<button data-g="${c}">${c}</button>`).join('') + '</div><button class="btn ghost" data-g="0">算了，不猜</button>'
+      : '<button class="btn ghost" data-g="0">不猜</button><button class="btn red" id="doGuess">我要猜</button>';
+  } else if ((S.phase === 'result' || S.phase === 'over') && !S.ready[me]) A.innerHTML = `<button class="btn${S.phase === 'over' ? ' red' : ''}" id="next">${S.phase === 'over' ? '再來一局' : '下一輪'}</button>`;
+  else A.innerHTML = '';
+}
+
+/* ---------- events ---------- */
+$('joinForm').addEventListener('submit', e => {
+  e.preventDefault();
+  myName = $('nameIn').value.trim().slice(0, 16);
+  const code = $('codeIn').value.trim();
+  if (!myName) { $('joinErr').textContent = '請輸入名字。'; return; }
+  if (!/^[0-9]{3,8}$/.test(code)) { $('joinErr').textContent = '房號請輸入 3–8 位數字。'; return; }
+  if (typeof Peer === 'undefined') { $('joinErr').textContent = '連線元件載入失敗，請重新整理。'; return; }
+  try { localStorage.setItem('shaoen-name', myName); } catch (e) {}
+  join(code);
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t || !S) return;
+  if (t.id === 'peek') {
+    const v = S.sel[other(role)];
+    $('peekOut').textContent = v ? String(v) : '–';
+    clearTimeout(peekTimer); peekTimer = setTimeout(() => { const o = $('peekOut'); if (o) o.textContent = ''; }, 1500);
+    return;
+  }
+  if (t.dataset.rps) return doAct({ type: 'rps', v: +t.dataset.rps });
+  if (t.classList.contains('cd')) { sel = +t.dataset.c; return render(); }
+  if (t.id === 'place') { const c = sel; sel = 0; return doAct({ type: 'pick', c }); }
+  if (t.id === 'doGuess') { $('acts').dataset.guessing = '1'; return renderActs(); }
+  if (t.dataset.g !== undefined) { $('acts').dataset.guessing = ''; return doAct({ type: 'decide', v: +t.dataset.g }); }
+  if (t.id === 'next') return doAct({ type: 'next' });
+});
+$('leaveBtn').onclick = () => leave();
+window.addEventListener('beforeunload', () => { try { peer && peer.destroy(); } catch (e) {} });
+}
+</script>
+</body>
+</html>
