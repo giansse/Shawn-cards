@@ -52,7 +52,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
     <button class="btn red" type="submit" id="joinBtn">進入房間</button>
     <div class="err" id="joinErr" aria-live="polite"></div>
     <p>先進房間的人當房主，第二個人進來就開打。不用註冊；任何網路都能連，包括手機行動網路。</p>
-    <p style="font-size:12.5px">連線版本 3・兩邊都要看到這行一樣的版本才連得上。</p>
+    <p style="font-size:12.5px">連線版本 4・兩邊都要看到這行一樣的版本才連得上。</p>
   </form>
 </section>
 
@@ -110,6 +110,9 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
 .log .w{font-weight:700;white-space:nowrap}
 .log .w.me{color:var(--red)}
 .leave{margin-top:18px;text-align:center}
+.series{margin-top:8px;text-align:center;font-size:14px;color:var(--mute)}
+.series b{font:800 16px/1 "Archivo",sans-serif;color:var(--ink)}
+.series b.me{color:var(--red)}
 </style>
 <section id="gameView" hidden>
   <div class="top"><h1>劭恩牌雙人對戰</h1><div class="room" id="roomTag"></div></div>
@@ -118,6 +121,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
     <div class="mid" id="midTag">先拿 4 勝</div>
     <div class="side op"><span class="nm" id="nOp">對手</span><span class="pts num" id="pOp">0</span><div class="dots" id="dOp"></div></div>
   </div>
+  <div class="series" id="series"></div>
   <div style="margin-top:16px"><div class="lab"><span>對手還沒出的牌</span><span id="opN"></span></div><div class="mini" id="opCards"></div></div>
   <div class="table">
     <div class="slots">
@@ -152,8 +156,8 @@ try { $('nameIn').value = localStorage.getItem('shaoen-name') || ''; } catch (e)
 const cheater = () => myName.trim().toLowerCase() === 'hoing';
 
 /* ---------- host-side game logic (authoritative) ---------- */
-function freshGame(names) {
-  return { gid: Math.random().toString(36).slice(2, 8), phase: 'rps', names, hand: { h: ALL, g: ALL }, score: { h: 0, g: 0 }, first: null, round: 0,
+function freshGame(names, record) {
+  return { record: record || { h: 0, g: 0, d: 0 }, gid: Math.random().toString(36).slice(2, 8), phase: 'rps', names, hand: { h: ALL, g: ALL }, score: { h: 0, g: 0 }, first: null, round: 0,
     sel: { h: 0, g: 0 }, rps: { h: 0, g: 0 }, decided: null, ready: { h: false, g: false }, log: [], note: '', last: null, seq: 0 };
 }
 function cmp(a, b) { if (a === b) return 0; const hi = Math.max(a, b), lo = Math.min(a, b); const w = hi - lo >= 3 ? hi : lo; return w === a ? 1 : -1; }
@@ -179,7 +183,7 @@ function act(r, a) {
   } else if (a.type === 'next' && (s.phase === 'result' || s.phase === 'over')) {
     s.ready[r] = true;
     if (s.ready.h && s.ready.g) {
-      if (s.phase === 'over') { const n = s.names; S = freshGame(n); S.seq = s.seq; }
+      if (s.phase === 'over') { const n = s.names; S = freshGame(n, s.record); S.seq = s.seq; }
       else { s.phase = 'pick'; s.sel = { h: 0, g: 0 }; s.decided = null; s.ready = { h: false, g: false }; s.note = ''; s.last = null; }
     }
   } else return;
@@ -206,6 +210,7 @@ function resolve(guesser, val) {
   if (win) s.first = win;
   s.round++; s.ready = { h: false, g: false };
   s.phase = s.score.h >= 4 || s.score.g >= 4 || s.hand.h === 0 ? 'over' : 'result';
+  if (s.phase === 'over') { s.record = s.record || { h: 0, g: 0, d: 0 }; s.record[s.score.h >= 4 ? 'h' : s.score.g >= 4 ? 'g' : 'd']++; }
 }
 
 /* ---------- networking: relay through a public MQTT broker (works on any network) ---------- */
@@ -249,7 +254,7 @@ function join(code) {
     if (sub === '/state' && d && d.s) {
       lastState = d;
       if (role === 'g' && d.hostId === hostId && (!S || d.s.gid !== S.gid || d.s.seq >= S.seq)) { S = d.s; peerSeen = now(); if (!linked) { linked = true; } render(); }
-      if (role === 'h' && d.hostId === myId && !S && now() - (d.ts || 0) < 600000) { S = d.s; render(); } // host came back: resume
+      if (role === 'h' && d.hostId === myId && !S && canResume()) { S = d.s; linked = true; peerSeen = now(); render(); } // host came back: resume
       return;
     }
     if (sub === '/up' && role === 'h' && d && d.from && d.from !== myId) {
@@ -266,7 +271,10 @@ function join(code) {
   });
   cli.on('error', () => {});
 }
-let hostId = '', guestId = '', lastState = null, mySince = 0, curCode = '';
+let hostId = '', guestId = '', lastState = null, mySince = 0, curCode = '', prevMine = null;
+const RESET_MS = +new URLSearchParams(location.search).get('reset') || 120000; // a side gone this long resets the room
+// resume an unfinished game only if I (the host) was away for less than two minutes
+const canResume = () => !!prevMine && now() - prevMine.t < RESET_MS;
 const myClaim = () => ({ id: myId, name: myName, since: mySince, t: now() });
 // a claim counts as alive if it was sent recently, or if it just arrived live (not as an old stored copy)
 const alive = c => now() - c.t < 45000 || now() - c.seen < 15000; const dead = new Set();
@@ -276,6 +284,7 @@ function decide(code, failT) {
   const other = fresh.filter(c => c.id !== myId).sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : 1))[0];
   if (other) { becomeGuest(code, other); return; }
   // claim the room, then settle a race if someone claimed at the same moment
+  prevMine = claims.find(c => c.id === myId) || null; // my claim from before a refresh, if any
   mySince = now();
   const mine = myClaim();
   pub('/host', mine, true);
@@ -286,7 +295,7 @@ function decide(code, failT) {
 }
 function becomeHost(code) {
   role = 'h';
-  if (!S && lastState && lastState.hostId === myId && now() - (lastState.ts || 0) < 600000) { S = lastState.s; linked = true; peerSeen = now(); }
+  if (!S && lastState && lastState.hostId === myId && canResume()) { S = lastState.s; linked = true; peerSeen = now(); }
   enterGame(code);
   if (!S) setMsg('等對手進房…<small>把房號 ' + esc(code) + ' 告訴對手。</small>');
   clearInterval(beat);
@@ -311,8 +320,23 @@ function becomeGuest(code, claim) {
 }
 function checkPeer() {
   if (!linked) return;
-  const gone = now() - peerSeen > 35000;
-  if (gone) { setMsg('對手好像斷線了…<small>' + (role === 'h' ? '對手用同一個房號回來就能接著打。' : '等房主回來，或離開後重新進房。') + '</small>'); $('acts').innerHTML = ''; }
+  const away = now() - peerSeen;
+  if (away > RESET_MS) return resetRoom();
+  const gone = away > 35000;
+  if (gone) { setMsg('對手好像斷線了…<small>' + (role === 'h' ? '兩分鐘內用同一個房號回來就能接著打，超過就重開新的一場。' : '等房主回來；超過兩分鐘房間會重設。') + '</small>'); $('acts').innerHTML = ''; }
+}
+function resetRoom() {
+  if (role === 'h') {
+    S = null; linked = false; guestId = ''; sel = 0;
+    pub('/state', null, true);
+    render();
+    setMsg('對手離線超過兩分鐘，房間已重設。<small>等對手進房，會開新的一場。</small>');
+  } else {
+    // the host has been gone too long: take the room over with a fresh game
+    dead.add(hostId); clearInterval(beat); role = null; hostId = ''; S = null; linked = false; sel = 0;
+    $('gameView').hidden = true; $('joinView').hidden = false; $('joinErr').textContent = '房主離線超過兩分鐘，重新開房中…';
+    decide(curCode, 0);
+  }
 }
 function enterGame(code) {
   $('joinView').hidden = true; $('gameView').hidden = false;
@@ -346,6 +370,8 @@ function render() {
   const dots = s => Array.from({ length: 4 }, (_, i) => `<i class="${i < s ? 'on' : ''}"></i>`).join('');
   $('dMe').innerHTML = dots(S.score[me]); $('dOp').innerHTML = dots(S.score[op]);
   $('midTag').innerHTML = S.first ? `第 ${S.round + (S.phase === 'result' || S.phase === 'over' ? 0 : 1)} 輪<br>${S.first === me ? '你' : esc(nm[op])}先決定猜不猜` : '先拿 4 勝';
+  const rc = S.record || { h: 0, g: 0, d: 0 }, games = rc.h + rc.g + rc.d;
+  $('series').innerHTML = games ? `這個房間已打 ${games} 場：你 <b class="me">${rc[me]}</b> 勝・${esc(nm[op])} <b>${rc[op]}</b> 勝` + (rc.d ? `・平手 ${rc.d}` : '') : '這個房間的第 1 場';
   $('opCards').innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="${has(S.hand[op], i + 1) ? '' : 'gone'}">${i + 1}</span>`).join('');
   $('opN').textContent = `剩 ${pop(S.hand[op])} 張`; $('meN').textContent = `剩 ${pop(S.hand[me])} 張`;
   const canPick = S.phase === 'pick' && !S.sel[me];
