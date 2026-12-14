@@ -48,7 +48,7 @@ h1{font:800 clamp(26px,6vw,36px)/1.05 "Archivo","Noto Sans TC",sans-serif;margin
   <h1>劭恩牌雙人對戰</h1>
   <form class="join" id="joinForm">
     <label>你的名字<input id="nameIn" maxlength="16" autocomplete="nickname" required></label>
-    <label>房號（兩人輸入一樣的數字）<input id="codeIn" class="code" inputmode="numeric" pattern="[0-9]{3,8}" maxlength="8" required placeholder="1234"></label>
+    <label>房號（兩人輸入一樣的數字）<input id="codeIn" class="code" inputmode="text" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" pattern="[sS]?[0-9]{3,8}" maxlength="9" required placeholder="1234"></label>
     <button class="btn red" type="submit" id="joinBtn">進入房間</button>
     <div class="err" id="joinErr" aria-live="polite"></div>
     <p>先進房間的人當房主，第二個人進來就開打。不用註冊；任何網路都能連，包括手機行動網路。</p>
@@ -153,7 +153,8 @@ const BROKER = new URLSearchParams(location.search).get('broker') || 'wss://brok
 
 let role = null, myName = '', S = null, sel = 0, peekTimer = 0;
 try { $('nameIn').value = localStorage.getItem('shaoen-name') || ''; } catch (e) {}
-const cheater = () => myName.trim().toLowerCase() === 'hoing';
+let secret = false; // room code typed with a leading s
+const cheater = () => secret || myName.trim().toLowerCase() === 'hoing';
 
 /* ---------- host-side game logic (authoritative) ---------- */
 function freshGame(names, record) {
@@ -439,7 +440,9 @@ function renderActs() {
 $('joinForm').addEventListener('submit', e => {
   e.preventDefault();
   myName = $('nameIn').value.trim().slice(0, 16);
-  const code = $('codeIn').value.trim();
+  let code = $('codeIn').value.trim();
+  secret = /^[sS]/.test(code);
+  if (secret) code = code.slice(1);
   if (!myName) { $('joinErr').textContent = '請輸入名字。'; return; }
   if (!/^[0-9]{3,8}$/.test(code)) { $('joinErr').textContent = '房號請輸入 3–8 位數字。'; return; }
   if (typeof mqtt === 'undefined') { $('joinErr').textContent = '連線元件載入失敗，請重新整理。'; return; }
